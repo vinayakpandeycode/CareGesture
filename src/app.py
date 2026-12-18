@@ -132,17 +132,21 @@ def vision_setup_error() -> str | None:
     return None
 
 
-def _release_capture(capture: Any) -> None:
+def _release_capture(capture: Any, backend: str | None = None) -> None:
     if capture is None:
         return
     try:
         capture.release()
     except cv2.error:
-        LOGGER.exception("OpenCV failed while releasing the webcam.")
+        LOGGER.exception(
+            "OpenCV failed while releasing camera backend=%s.",
+            backend or "unknown",
+        )
 
 
 def close_camera() -> None:
     owner = st.session_state.get("camera_owner")
+    backend = st.session_state.get("camera_backend")
     capture = st.session_state.get("camera_capture")
     detector = st.session_state.get("hand_detector")
     st.session_state.camera_running = False
@@ -153,7 +157,9 @@ def close_camera() -> None:
     elif owner == "dataset":
         st.session_state.collection_active = False
 
-    _release_capture(capture)
+    if capture is not None:
+        LOGGER.info("Releasing camera owner=%s backend=%s", owner, backend)
+    _release_capture(capture, backend)
     if detector is not None:
         try:
             detector.close()
@@ -161,6 +167,8 @@ def close_camera() -> None:
             LOGGER.exception("MediaPipe failed while releasing the hand detector.")
     st.session_state.camera_capture = None
     st.session_state.hand_detector = None
+    st.session_state.camera_backend = None
+    st.session_state.camera_first_frame_logged = False
 
 
 def start_camera(owner: str) -> str | None:
@@ -173,34 +181,67 @@ def start_camera(owner: str) -> str | None:
         try:
             existing_is_open = existing_capture.isOpened()
         except cv2.error as error:
-            LOGGER.exception("Could not inspect the existing webcam connection.")
-            close_camera()
+            LOGGER.exception(
+                "Could not inspect existing camera owner=%s backend=%s.",
+                st.session_state.get("camera_owner"),
+                st.session_state.get("camera_backend"),
+            )
             existing_is_open = False
         if existing_is_open:
             if st.session_state.get("camera_owner") == owner:
                 st.session_state.camera_running = True
                 return None
             return "The camera is already running on another page. Stop it before restarting."
-        close_camera()
+        LOGGER.warning(
+            "Existing camera owner=%s backend=%s isOpened()=False; releasing before restart.",
+            st.session_state.get("camera_owner"),
+            st.session_state.get("camera_backend"),
+        )
+
+    close_camera()
 
     capture = None
-    try:
-        capture = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-        opened = capture.isOpened()
-        if not opened:
-            _release_capture(capture)
-            capture = cv2.VideoCapture(0)
-            opened = capture.isOpened()
-    except cv2.error as error:
-        _release_capture(capture)
-        LOGGER.exception("OpenCV could not access the webcam.")
-        return f"Camera could not be opened: {error}"
-    if not opened:
-        _release_capture(capture)
+    selected_backend = None
+    failures = []
+    backends = (("automatic", None), ("DirectShow", cv2.CAP_DSHOW))
+    for backend_name, backend in backends:
+        candidate = None
+        try:
+            if backend is None:
+                candidate = cv2.VideoCapture(0)
+            else:
+                candidate = cv2.VideoCapture(0, backend)
+            opened = bool(candidate is not None and candidate.isOpened())
+        except (cv2.error, OSError) as error:
+            LOGGER.exception(
+                "Camera initialization failed for backend=%s.",
+                backend_name,
+            )
+            failures.append(f"{backend_name}: {error}")
+            _release_capture(candidate, backend_name)
+            continue
+
+        LOGGER.info("Camera backend=%s isOpened()=%s", backend_name, opened)
+        if opened:
+            capture = candidate
+            selected_backend = backend_name
+            try:
+                selected_backend = capture.getBackendName()
+            except (AttributeError, cv2.error):
+                pass
+            break
+
+        failures.append(f"{backend_name}: isOpened() returned false")
+        _release_capture(candidate, backend_name)
+
+    if capture is None:
+        reason = "; ".join(failures) or "No camera backend returned a capture."
+        LOGGER.error("Unable to open webcam: %s", reason)
         return (
-            "Camera unavailable. Check that a webcam is connected, allow camera "
-            "access, and close other apps using it."
+            f"Could not open the webcam ({reason}). Check camera permissions and "
+            "close other apps using the camera."
         )
+
     try:
         detector = mp.solutions.hands.Hands(
             static_image_mode=False,
@@ -208,17 +249,21 @@ def start_camera(owner: str) -> str | None:
             min_detection_confidence=0.6,
             min_tracking_confidence=0.5,
         )
-    except (AttributeError, RuntimeError, OSError, ValueError) as error:
-        _release_capture(capture)
-        LOGGER.exception("Could not initialize MediaPipe Hands.")
+    except (AttributeError, ImportError, RuntimeError, OSError, ValueError, cv2.error) as error:
+        _release_capture(capture, selected_backend)
+        LOGGER.exception(
+            "MediaPipe Hands initialization failed for backend=%s.",
+            selected_backend,
+        )
         return f"Hand tracking could not start: {error}"
 
-    close_camera()
     st.session_state.camera_capture = capture
     st.session_state.hand_detector = detector
     st.session_state.camera_active = True
     st.session_state.camera_running = True
     st.session_state.camera_owner = owner
+    st.session_state.camera_backend = selected_backend
+    st.session_state.camera_first_frame_logged = False
     st.session_state.camera_error = ""
     st.session_state.gesture_gate = StableGestureGate(
         confidence_threshold=st.session_state.confidence_threshold,
@@ -342,6 +387,12 @@ def camera_stream_fragment(owner: str) -> None:
         st.rerun()
         return
     if not success:
+        if st.session_state.camera_empty_reads == 0:
+            LOGGER.warning(
+                "Camera frame read success=False owner=%s backend=%s.",
+                owner,
+                st.session_state.get("camera_backend"),
+            )
         st.session_state.camera_empty_reads += 1
         if st.session_state.camera_empty_reads < 10:
             st.caption(
@@ -358,6 +409,14 @@ def camera_stream_fragment(owner: str) -> None:
         st.session_state[state_key] = False
         st.rerun()
         return
+    if not st.session_state.camera_first_frame_logged:
+        LOGGER.info(
+            "Camera frame read success=True owner=%s backend=%s shape=%s.",
+            owner,
+            st.session_state.get("camera_backend"),
+            getattr(frame, "shape", None),
+        )
+        st.session_state.camera_first_frame_logged = True
     st.session_state.camera_empty_reads = 0
 
     rgb = camera_frame_to_rgb(frame)
@@ -575,6 +634,11 @@ def collection_stream_fragment(
         st.rerun()
         return
     if not success:
+        if st.session_state.camera_empty_reads == 0:
+            LOGGER.warning(
+                "Camera frame read success=False owner=dataset backend=%s.",
+                st.session_state.get("camera_backend"),
+            )
         st.session_state.camera_empty_reads += 1
         if st.session_state.camera_empty_reads < 10:
             st.caption(
@@ -588,6 +652,13 @@ def collection_stream_fragment(
         st.session_state.collection_active = False
         st.rerun()
         return
+    if not st.session_state.camera_first_frame_logged:
+        LOGGER.info(
+            "Camera frame read success=True owner=dataset backend=%s shape=%s.",
+            st.session_state.get("camera_backend"),
+            getattr(frame, "shape", None),
+        )
+        st.session_state.camera_first_frame_logged = True
     st.session_state.camera_empty_reads = 0
     rgb = camera_frame_to_rgb(frame)
     if rgb is None:
@@ -838,6 +909,10 @@ if "hand_detector" not in st.session_state:
     st.session_state.hand_detector = None
 if "camera_owner" not in st.session_state:
     st.session_state.camera_owner = None
+if "camera_backend" not in st.session_state:
+    st.session_state.camera_backend = None
+if "camera_first_frame_logged" not in st.session_state:
+    st.session_state.camera_first_frame_logged = False
 if "camera_active" not in st.session_state:
     st.session_state.camera_active = False
 if "camera_empty_reads" not in st.session_state:
