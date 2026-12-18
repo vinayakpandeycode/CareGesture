@@ -8,15 +8,49 @@ CareGesture is an internship prototype for basic patient-to-caregiver communicat
 
 ## Setup
 
+Use 64-bit Python 3.11. MediaPipe 0.10.21 does not provide a compatible wheel
+for Python 3.14.
+
+On Windows PowerShell:
+
 ```powershell
-python -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m streamlit run src/app.py
+streamlit run src/app.py
 ```
 
-The pinned MediaPipe version is intentional: the project uses the legacy MediaPipe Hands `solutions` API, which is not exposed by newer releases.
+On Linux or macOS with Python 3.11 installed:
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+streamlit run src/app.py
+```
+
+The pinned MediaPipe and OpenCV versions are intentional: the project uses
+MediaPipe Hands' `solutions` API and a NumPy 1.x-compatible OpenCV build.
+
+### Streamlit Community Cloud
+
+In the app's **Advanced settings**, set **Python version** to **3.11** before
+deploying. Community Cloud selects the interpreter in its deployment settings;
+the dependency file cannot override a Python 3.14 selection. After changing
+the setting, save and redeploy the app.
+
+### Local data and model files
+
+The application creates `caregesture.db` locally and writes collected
+landmarks to `data/gesture_samples.csv`. Both are intentionally ignored by Git
+to avoid uploading local request records or participant data. The project does
+not include a trained model by default; collect consented samples and train a
+model locally before enabling gesture recognition. Model artifacts under
+`models/` are not ignored, so a deliberately included compatible model remains
+available to the application. Review and de-identify any dataset or model
+before sharing it.
 
 ## Dashboard
 

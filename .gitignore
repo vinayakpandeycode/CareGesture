@@ -1,8 +1,31 @@
-__pycache__/
-.pytest_cache/
-*.pyc
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
 .venv/
+venv/
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Local data and databases
 data/*.csv
-data/*.pkl
-models/*.pkl
 *.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Temporary and build output
+*.tmp
+*.log
+*.bak
+build/
+dist/
+*.egg-info/
