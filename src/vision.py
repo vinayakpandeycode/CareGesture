@@ -2,11 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 
-import cv2
 import numpy as np
+
+try:
+    import cv2
+except ImportError as import_error:
+    cv2 = None
+    CV2_IMPORT_ERROR = str(import_error)
+else:
+    CV2_IMPORT_ERROR = ""
 
 
 def camera_frame_to_rgb(frame: Any) -> np.ndarray | None:
+    if cv2 is None:
+        return None
     if not isinstance(frame, np.ndarray) or frame.size == 0:
         return None
     try:

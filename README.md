@@ -33,6 +33,8 @@ streamlit run src/app.py
 
 The pinned MediaPipe and OpenCV versions are intentional: the project uses
 MediaPipe Hands' `solutions` API and a NumPy 1.x-compatible OpenCV build.
+For Streamlit Community Cloud, `packages.txt` installs the Linux `libgl1`
+runtime library required by the OpenCV wheel that MediaPipe 0.10.21 depends on.
 
 ### Streamlit Community Cloud
 

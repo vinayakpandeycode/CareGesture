@@ -112,9 +112,11 @@ def current_model_status() -> tuple[Path | None, ModelLoadResult]:
 
 def vision_setup_error() -> str | None:
     if cv2 is None:
+        details = f" Details: {CAMERA_IMPORT_ERROR}" if CAMERA_IMPORT_ERROR else ""
         return (
-            "OpenCV is not installed. Activate the project environment and run "
+            "OpenCV is unavailable. Activate the project environment and run "
             "`python -m pip install -r requirements.txt`."
+            f"{details}"
         )
     if mp is None:
         return (
